@@ -9,6 +9,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.liuyi.trainer.model.ExerciseCatalog
 import com.liuyi.trainer.model.TrainingSessionState
+import com.liuyi.trainer.ui.CustomPlanConfigScreen
+import com.liuyi.trainer.ui.CustomPlanRunScreen
 import com.liuyi.trainer.ui.HomeScreen
 import com.liuyi.trainer.ui.StandardsScreen
 import com.liuyi.trainer.ui.TrainingBackgroundMusicEffect
@@ -40,6 +42,8 @@ private object Routes {
     const val HistoryDetail = "history_detail"
     const val Standards = "standards"
     const val Settings = "settings"
+    const val CustomPlanConfig = "custom_plan_config"
+    const val CustomPlanRun = "custom_plan_run"
 }
 
 @Composable
@@ -63,8 +67,10 @@ fun LiuyiTrainerApp(
     val shouldPlayTrainingMusic =
         appViewModel.backgroundMusicEnabled &&
             selectedBackgroundMusic != null &&
-            hasLiveTrainingStage &&
-            (currentRoute == Routes.Training || currentRoute == Routes.Rest)
+            (
+                (hasLiveTrainingStage && (currentRoute == Routes.Training || currentRoute == Routes.Rest)) ||
+                    (appViewModel.customPlanRunning && currentRoute == Routes.CustomPlanRun)
+                )
 
     TrainingBackgroundMusicEffect(
         enabled = shouldPlayTrainingMusic,
@@ -108,6 +114,9 @@ fun LiuyiTrainerApp(
                 },
                 onOpenStandards = {
                     navController.navigate(Routes.Standards)
+                },
+                onOpenCustomPlan = {
+                    navController.navigate(Routes.CustomPlanConfig)
                 },
             )
         }
@@ -340,6 +349,70 @@ fun LiuyiTrainerApp(
                 },
                 onOpenTraining = {
                     navController.navigate(Routes.Training)
+                },
+            )
+        }
+
+        composable(Routes.CustomPlanConfig) {
+            CustomPlanConfigScreen(
+                context = appViewModel.selectedContext,
+                plan = appViewModel.customTrainingPlan,
+                eccentricSeconds = appViewModel.customEccentricSeconds,
+                bottomPauseSeconds = appViewModel.customBottomPauseSeconds,
+                concentricSeconds = appViewModel.customConcentricSeconds,
+                speechEnabled = appViewModel.speechEnabled,
+                voiceGuideMode = appViewModel.voiceGuideMode,
+                restCountdownVoiceEnabled = appViewModel.restCountdownVoiceEnabled,
+                onAddSet = appViewModel::addCustomPlanSet,
+                onRemoveSet = appViewModel::removeCustomPlanSet,
+                onUpdateSetReps = appViewModel::updateCustomPlanSetReps,
+                onUpdateSetRestSeconds = appViewModel::updateCustomPlanSetRestSeconds,
+                onUpdateEccentricSeconds = appViewModel::updateCustomEccentricSeconds,
+                onUpdateBottomPauseSeconds = appViewModel::updateCustomBottomPauseSeconds,
+                onUpdateConcentricSeconds = appViewModel::updateCustomConcentricSeconds,
+                onUpdateSpeechEnabled = appViewModel::updateSpeechEnabled,
+                onUpdateVoiceGuideMode = appViewModel::updateVoiceGuideMode,
+                onBack = {
+                    navController.popBackStack(Routes.Home, false)
+                },
+                onStartTraining = {
+                    appViewModel.clearCustomPlanSaveMessage()
+                    navController.navigate(Routes.CustomPlanRun)
+                },
+            )
+        }
+
+        composable(Routes.CustomPlanRun) {
+            CustomPlanRunScreen(
+                context = appViewModel.selectedContext,
+                plan = appViewModel.customTrainingPlan,
+                eccentricSeconds = appViewModel.customEccentricSeconds,
+                bottomPauseSeconds = appViewModel.customBottomPauseSeconds,
+                concentricSeconds = appViewModel.customConcentricSeconds,
+                speechEnabled = appViewModel.speechEnabled,
+                voiceGuideMode = appViewModel.voiceGuideMode,
+                selectedVoiceId = appViewModel.selectedVoiceId,
+                restCountdownVoiceEnabled = appViewModel.restCountdownVoiceEnabled,
+                saveMessage = appViewModel.customPlanSaveMessage,
+                onRunningStateChanged = appViewModel::updateCustomPlanRunning,
+                onSaveCompleted = { familyId, stepLevel, restPresetSec, startedAt, endedAt, sets ->
+                    appViewModel.saveCustomCompletedTraining(
+                        familyId = familyId,
+                        stepLevel = stepLevel,
+                        restPresetSecondsForRecord = restPresetSec,
+                        sessionStartedAtUtc = startedAt,
+                        sessionEndedAtUtc = endedAt,
+                        completedSets = sets,
+                    )
+                },
+                onBackToConfig = {
+                    navController.popBackStack(Routes.CustomPlanConfig, false)
+                },
+                onBackHome = {
+                    navController.popBackStack(Routes.Home, false)
+                },
+                onOpenHistory = {
+                    navController.navigate(Routes.History)
                 },
             )
         }

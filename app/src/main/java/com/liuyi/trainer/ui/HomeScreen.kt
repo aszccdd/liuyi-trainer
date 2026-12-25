@@ -40,6 +40,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenStandards: () -> Unit,
+    onOpenCustomPlan: () -> Unit = {},
 ) {
     val selectedFamily = families.firstOrNull { it.id == selectedFamilyId } ?: families.first()
     val selectedStep = selectedFamily.steps.firstOrNull { it.level == selectedStepLevel }
@@ -80,6 +81,7 @@ fun HomeScreen(
                     onOpenSettings = onOpenSettings,
                     onOpenStandards = onOpenStandards,
                     onOpenHistory = onOpenHistory,
+                    onOpenCustomPlan = onOpenCustomPlan,
                 )
             }
 
@@ -136,6 +138,7 @@ private fun HomeActionGrid(
     onOpenSettings: () -> Unit,
     onOpenStandards: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenCustomPlan: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -168,6 +171,11 @@ private fun HomeActionGrid(
                 modifier = Modifier.weight(1f),
             )
         }
+        SteelSecondaryButton(
+            text = "自定义多组循环",
+            onClick = onOpenCustomPlan,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

@@ -16,10 +16,20 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.liuyi.trainer.data.TrainingSessionWithSets
 import com.liuyi.trainer.data.TrainingHistoryImportMode
+import com.liuyi.trainer.model.CUSTOM_MAX_REPS
+import com.liuyi.trainer.model.CUSTOM_MAX_REST_SECONDS
+import com.liuyi.trainer.model.CUSTOM_MAX_SETS
+import com.liuyi.trainer.model.CUSTOM_MIN_REPS
+import com.liuyi.trainer.model.CUSTOM_MIN_REST_SECONDS
+import com.liuyi.trainer.model.CustomTrainingPlan
+import com.liuyi.trainer.model.CustomTrainingPlanCodec
+import com.liuyi.trainer.model.CustomTrainingSetConfig
 import com.liuyi.trainer.model.DeviceVoiceOption
 import com.liuyi.trainer.model.ExerciseCatalog
+import com.liuyi.trainer.model.RestPreset
 import com.liuyi.trainer.model.TrainingSessionState
 import com.liuyi.trainer.model.VoiceGuideMode
+import com.liuyi.trainer.model.WorkoutSetResult
 import com.liuyi.trainer.model.completeTrainingSession
 import com.liuyi.trainer.model.finishCurrentSet
 import com.liuyi.trainer.model.prepareNextSet
@@ -139,14 +149,36 @@ class LiuyiTrainerViewModel(
     var latestHistoryExportLabel by mutableStateOf<String?>(null)
         private set
 
-    var customEccentricSeconds by mutableIntStateOf(2)
+    var customEccentricSeconds by mutableIntStateOf(
+        selectionPreferences.getInt(KEY_CUSTOM_ECCENTRIC_SECONDS, 2).coerceIn(0, 5),
+    )
         private set
 
-    var customBottomPauseSeconds by mutableIntStateOf(1)
+    var customBottomPauseSeconds by mutableIntStateOf(
+        selectionPreferences.getInt(KEY_CUSTOM_BOTTOM_PAUSE_SECONDS, 1).coerceIn(0, 5),
+    )
         private set
 
-    var customConcentricSeconds by mutableIntStateOf(2)
+    var customConcentricSeconds by mutableIntStateOf(
+        selectionPreferences.getInt(KEY_CUSTOM_CONCENTRIC_SECONDS, 2).coerceIn(0, 5),
+    )
         private set
+
+    var customTrainingPlan by mutableStateOf(
+        CustomTrainingPlanCodec.decode(
+            selectionPreferences.getString(KEY_CUSTOM_TRAINING_PLAN, null),
+        ),
+    )
+        private set
+
+    var customPlanRunning by mutableStateOf(false)
+        private set
+
+    var customPlanSaveMessage by mutableStateOf<String?>(null)
+        private set
+
+    private var nextCustomSetId: Long =
+        (customTrainingPlan.sets.maxOfOrNull { it.id } ?: 0L) + 1L
 
     val restPresetOptions: List<Int> = defaultRestPreset().presetOptionsSeconds
     val preparationOptions: List<Int> = listOf(3, 5, 8)
@@ -236,14 +268,128 @@ class LiuyiTrainerViewModel(
 
     fun updateCustomEccentricSeconds(seconds: Int) {
         customEccentricSeconds = seconds.coerceIn(0, 5)
+        persistCustomCadence()
     }
 
     fun updateCustomBottomPauseSeconds(seconds: Int) {
         customBottomPauseSeconds = seconds.coerceIn(0, 5)
+        persistCustomCadence()
     }
 
     fun updateCustomConcentricSeconds(seconds: Int) {
         customConcentricSeconds = seconds.coerceIn(0, 5)
+        persistCustomCadence()
+    }
+
+    fun addCustomPlanSet() {
+        val currentSets = customTrainingPlan.sets
+        if (currentSets.size >= CUSTOM_MAX_SETS) {
+            return
+        }
+        val lastSet = currentSets.lastOrNull()
+        val newSet = CustomTrainingSetConfig(
+            id = nextCustomSetId++,
+            targetReps = lastSet?.targetReps ?: 15,
+            restAfterSeconds = lastSet?.restAfterSeconds ?: 30,
+        )
+        customTrainingPlan = CustomTrainingPlan(sets = currentSets + newSet).normalized()
+        persistCustomTrainingPlan()
+    }
+
+    fun removeCustomPlanSet(index: Int) {
+        val currentSets = customTrainingPlan.sets
+        if (currentSets.size <= 1 || index !in currentSets.indices) {
+            return
+        }
+        customTrainingPlan = CustomTrainingPlan(
+            sets = currentSets.filterIndexed { i, _ -> i != index },
+        ).normalized()
+        persistCustomTrainingPlan()
+    }
+
+    fun updateCustomPlanSetReps(index: Int, reps: Int) {
+        val currentSets = customTrainingPlan.sets
+        if (index !in currentSets.indices) {
+            return
+        }
+        val safeReps = reps.coerceIn(CUSTOM_MIN_REPS, CUSTOM_MAX_REPS)
+        customTrainingPlan = CustomTrainingPlan(
+            sets = currentSets.mapIndexed { i, set ->
+                if (i == index) set.copy(targetReps = safeReps) else set
+            },
+        )
+        persistCustomTrainingPlan()
+    }
+
+    fun updateCustomPlanSetRestSeconds(index: Int, seconds: Int) {
+        val currentSets = customTrainingPlan.sets
+        if (index !in currentSets.indices) {
+            return
+        }
+        val safeSeconds = seconds.coerceIn(CUSTOM_MIN_REST_SECONDS, CUSTOM_MAX_REST_SECONDS)
+        customTrainingPlan = CustomTrainingPlan(
+            sets = currentSets.mapIndexed { i, set ->
+                if (i == index) set.copy(restAfterSeconds = safeSeconds) else set
+            },
+        )
+        persistCustomTrainingPlan()
+    }
+
+    fun updateCustomPlanRunning(running: Boolean) {
+        customPlanRunning = running
+    }
+
+    fun clearCustomPlanSaveMessage() {
+        customPlanSaveMessage = null
+    }
+
+    fun saveCustomCompletedTraining(
+        familyId: String,
+        stepLevel: Int,
+        restPresetSecondsForRecord: Int,
+        sessionStartedAtUtc: Instant,
+        sessionEndedAtUtc: Instant,
+        completedSets: List<WorkoutSetResult>,
+    ) {
+        if (completedSets.isEmpty()) {
+            customPlanSaveMessage = "没有可保存的已完成组数"
+            return
+        }
+        val completedState = TrainingSessionState.Completed(
+            familyId = familyId,
+            stepLevel = stepLevel,
+            restPreset = RestPreset(defaultRestSeconds = restPresetSecondsForRecord.coerceAtLeast(0)),
+            sessionStartedAtUtc = sessionStartedAtUtc,
+            sessionEndedAtUtc = if (sessionEndedAtUtc.isBefore(sessionStartedAtUtc)) {
+                sessionStartedAtUtc
+            } else {
+                sessionEndedAtUtc
+            },
+            completedSets = completedSets,
+        )
+        viewModelScope.launch {
+            runCatching {
+                trainingHistoryRepository.saveCompletedSession(completedState)
+            }.onSuccess {
+                customPlanSaveMessage = "已自动保存到训练历史"
+            }.onFailure {
+                customPlanSaveMessage = "训练已完成（历史保存暂未成功）"
+            }
+        }
+    }
+
+    private fun persistCustomTrainingPlan() {
+        selectionPreferences.edit()
+            .putString(KEY_CUSTOM_TRAINING_PLAN, CustomTrainingPlanCodec.encode(customTrainingPlan))
+            .apply()
+    }
+
+    private fun persistCustomCadence() {
+        selectionPreferences.edit()
+            .putInt(KEY_CUSTOM_ECCENTRIC_SECONDS, customEccentricSeconds)
+            .putInt(KEY_CUSTOM_BOTTOM_PAUSE_SECONDS, customBottomPauseSeconds)
+            .putInt(KEY_CUSTOM_CONCENTRIC_SECONDS, customConcentricSeconds)
+            .apply()
     }
 
     fun markSpeechCueSpoken(cueToken: String) {
@@ -655,6 +801,10 @@ class LiuyiTrainerViewModel(
 private const val SELECTION_PREFS_NAME = "liuyi_trainer_selection"
 private const val KEY_SELECTED_FAMILY_ID = "selected_family_id"
 private const val KEY_SELECTED_STEP_LEVEL = "selected_step_level"
+private const val KEY_CUSTOM_TRAINING_PLAN = "custom_training_plan_json"
+private const val KEY_CUSTOM_ECCENTRIC_SECONDS = "custom_eccentric_seconds"
+private const val KEY_CUSTOM_BOTTOM_PAUSE_SECONDS = "custom_bottom_pause_seconds"
+private const val KEY_CUSTOM_CONCENTRIC_SECONDS = "custom_concentric_seconds"
 
 private fun defaultVoiceOption(): DeviceVoiceOption = DeviceVoiceOption(
     id = "",

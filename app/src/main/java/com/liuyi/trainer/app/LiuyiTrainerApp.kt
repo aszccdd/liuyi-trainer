@@ -362,6 +362,8 @@ fun LiuyiTrainerApp(
                 concentricSeconds = appViewModel.customConcentricSeconds,
                 speechEnabled = appViewModel.speechEnabled,
                 voiceGuideMode = appViewModel.voiceGuideMode,
+                availableVoices = appViewModel.availableVoices,
+                selectedVoiceId = appViewModel.selectedVoiceId,
                 restCountdownVoiceEnabled = appViewModel.restCountdownVoiceEnabled,
                 onAddSet = appViewModel::addCustomPlanSet,
                 onRemoveSet = appViewModel::removeCustomPlanSet,
@@ -372,6 +374,8 @@ fun LiuyiTrainerApp(
                 onUpdateConcentricSeconds = appViewModel::updateCustomConcentricSeconds,
                 onUpdateSpeechEnabled = appViewModel::updateSpeechEnabled,
                 onUpdateVoiceGuideMode = appViewModel::updateVoiceGuideMode,
+                onUpdateSelectedVoice = appViewModel::updateSelectedVoice,
+                onUpdateRestCountdownVoiceEnabled = appViewModel::updateRestCountdownVoiceEnabled,
                 onBack = {
                     navController.popBackStack(Routes.Home, false)
                 },

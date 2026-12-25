@@ -30,6 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +76,7 @@ import com.liuyi.trainer.model.CadencePhase
 import com.liuyi.trainer.model.CadenceProfile
 import com.liuyi.trainer.model.CustomTrainingPlan
 import com.liuyi.trainer.model.CustomTrainingSetConfig
+import com.liuyi.trainer.model.DeviceVoiceOption
 import com.liuyi.trainer.model.VoiceGuideMode
 import com.liuyi.trainer.model.WorkoutSetResult
 import com.liuyi.trainer.model.trackLiveCadence
@@ -95,6 +98,7 @@ private sealed interface CustomRunStage {
         val isFirstSet: Boolean,
         val durationMs: Long,
         val elapsedMs: Long = 0L,
+        val queueAfterRestCountdown: Boolean = false,
     ) : CustomRunStage
 
     /**
@@ -202,6 +206,11 @@ private class CustomSpeechController(
 
     private fun speakNow(text: String, queueAdd: Boolean = false) {
         val tts = engine ?: return
+        if (pendingVoiceId.isNotBlank() && runCatching { tts.voice?.name }.getOrNull() != pendingVoiceId) {
+            runCatching {
+                tts.voices?.firstOrNull { it.name == pendingVoiceId }?.let { tts.voice = it }
+            }
+        }
         val mode = if (queueAdd) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
         utteranceCounter += 1L
         tts.speak(text, mode, null, "custom_tts_$utteranceCounter")
@@ -276,6 +285,8 @@ fun CustomPlanConfigScreen(
     concentricSeconds: Int,
     speechEnabled: Boolean,
     voiceGuideMode: VoiceGuideMode,
+    availableVoices: List<DeviceVoiceOption> = emptyList(),
+    selectedVoiceId: String = "",
     restCountdownVoiceEnabled: Boolean,
     onAddSet: () -> Unit,
     onRemoveSet: (Int) -> Unit,
@@ -286,6 +297,8 @@ fun CustomPlanConfigScreen(
     onUpdateConcentricSeconds: (Int) -> Unit,
     onUpdateSpeechEnabled: (Boolean) -> Unit,
     onUpdateVoiceGuideMode: (VoiceGuideMode) -> Unit,
+    onUpdateSelectedVoice: (String) -> Unit = {},
+    onUpdateRestCountdownVoiceEnabled: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onStartTraining: () -> Unit,
 ) {
@@ -407,6 +420,50 @@ fun CustomPlanConfigScreen(
                                 )
                             }
                         }
+
+                        CustomVoicePersonSelector(
+                            voices = availableVoices,
+                            selectedVoiceId = selectedVoiceId,
+                            onSelect = onUpdateSelectedVoice,
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                                    shape = RoundedCornerShape(14.dp),
+                                )
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.24f))
+                                .clickable {
+                                    onUpdateRestCountdownVoiceEnabled(!restCountdownVoiceEnabled)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "休息末秒播报",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                MutedBody(
+                                    text = if (restCountdownVoiceEnabled) {
+                                        "休息最后 3 秒播报 3、2、1"
+                                    } else {
+                                        "休息结束时直接播报下一组开始"
+                                    },
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = restCountdownVoiceEnabled,
+                                onCheckedChange = onUpdateRestCountdownVoiceEnabled,
+                            )
+                        }
                     }
                 }
 
@@ -492,6 +549,82 @@ fun CustomPlanConfigScreen(
                         modifier = Modifier.weight(1.15f),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomVoicePersonSelector(
+    voices: List<DeviceVoiceOption>,
+    selectedVoiceId: String,
+    onSelect: (String) -> Unit,
+) {
+    if (voices.isEmpty()) {
+        MutedBody(text = "当前设备没有返回可选语音人物，将继续使用系统默认语音。")
+        return
+    }
+
+    val selectedLabel = voices.firstOrNull { it.id == selectedVoiceId }?.label
+        ?: if (selectedVoiceId.isNotBlank()) selectedVoiceId else "系统默认"
+    var expanded by remember(selectedVoiceId, voices.size) { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.24f))
+                .clickable { expanded = true }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "语音人物",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+                Text(
+                    text = selectedLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "展开",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.fillMaxWidth(0.88f),
+        ) {
+            voices.forEach { voice ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (selectedVoiceId == voice.id) "当前: ${voice.label}" else voice.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(voice.id)
+                    },
+                )
             }
         }
     }
@@ -901,7 +1034,11 @@ fun CustomPlanRunScreen(
                     } else {
                         "休息结束，第${setNum}组开始，准备"
                     }
-                    speechController.speak(text, enabled = currentSpeechEnabled)
+                    speechController.speak(
+                        text = text,
+                        enabled = currentSpeechEnabled,
+                        queueAdd = current.queueAfterRestCountdown,
+                    )
                 }
             }
 
@@ -1076,6 +1213,7 @@ fun CustomPlanRunScreen(
                             setIndex = current.completedSetIndex + 1,
                             isFirstSet = false,
                             durationMs = CUSTOM_NEXT_SET_ANNOUNCE_MS,
+                            queueAfterRestCountdown = currentRestVoiceEnabled && current.totalRestMs >= 5000L,
                         )
                     } else {
                         current.copy(remainingMs = nextRemaining)

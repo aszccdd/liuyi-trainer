@@ -89,22 +89,44 @@ class LiuyiTrainerViewModel(
     var recentSessions by mutableStateOf<List<TrainingSessionWithSets>>(emptyList())
         private set
 
-    var speechEnabled by mutableStateOf(true)
+    private val restoredVoiceId =
+        selectionPreferences.getString(KEY_SELECTED_VOICE_ID, defaultVoiceOption().id)
+            ?: defaultVoiceOption().id
+    private val restoredVoiceLabel =
+        selectionPreferences.getString(KEY_SELECTED_VOICE_LABEL, null)
+            ?.takeIf(String::isNotBlank)
+
+    var speechEnabled by mutableStateOf(
+        selectionPreferences.getBoolean(KEY_SPEECH_ENABLED, true),
+    )
         private set
 
-    var voiceGuideMode by mutableStateOf(VoiceGuideMode.Command)
+    var voiceGuideMode by mutableStateOf(
+        selectionPreferences.getString(KEY_VOICE_GUIDE_MODE, null)
+            ?.let { savedName ->
+                VoiceGuideMode.entries.firstOrNull { it.name == savedName }
+            }
+            ?: VoiceGuideMode.Command,
+    )
         private set
 
-    var availableVoices by mutableStateOf<List<DeviceVoiceOption>>(listOf(defaultVoiceOption()))
+    var availableVoices by mutableStateOf<List<DeviceVoiceOption>>(
+        buildInitialVoiceList(
+            savedVoiceId = restoredVoiceId,
+            savedVoiceLabel = restoredVoiceLabel,
+        ),
+    )
         private set
 
-    var selectedVoiceId by mutableStateOf(defaultVoiceOption().id)
+    var selectedVoiceId by mutableStateOf(restoredVoiceId)
         private set
 
     var preparationSeconds by mutableIntStateOf(3)
         private set
 
-    var restCountdownVoiceEnabled by mutableStateOf(true)
+    var restCountdownVoiceEnabled by mutableStateOf(
+        selectionPreferences.getBoolean(KEY_REST_COUNTDOWN_VOICE_ENABLED, true),
+    )
         private set
 
     var backgroundMusicEnabled by mutableStateOf(true)
@@ -235,6 +257,9 @@ class LiuyiTrainerViewModel(
 
     fun updateSpeechEnabled(enabled: Boolean) {
         speechEnabled = enabled
+        selectionPreferences.edit()
+            .putBoolean(KEY_SPEECH_ENABLED, enabled)
+            .apply()
         if (!enabled) {
             clearSpeechCueTracking()
         }
@@ -242,10 +267,22 @@ class LiuyiTrainerViewModel(
 
     fun updateVoiceGuideMode(mode: VoiceGuideMode) {
         voiceGuideMode = mode
+        selectionPreferences.edit()
+            .putString(KEY_VOICE_GUIDE_MODE, mode.name)
+            .apply()
     }
 
     fun updateSelectedVoice(voiceId: String) {
         selectedVoiceId = voiceId
+        val label = availableVoices.firstOrNull { it.id == voiceId }?.label
+        val editor = selectionPreferences.edit()
+        editor.putString(KEY_SELECTED_VOICE_ID, voiceId)
+        if (voiceId.isBlank() || label.isNullOrBlank()) {
+            editor.remove(KEY_SELECTED_VOICE_LABEL)
+        } else {
+            editor.putString(KEY_SELECTED_VOICE_LABEL, label)
+        }
+        editor.apply()
     }
 
     fun updatePreparationSeconds(seconds: Int) {
@@ -254,6 +291,9 @@ class LiuyiTrainerViewModel(
 
     fun updateRestCountdownVoiceEnabled(enabled: Boolean) {
         restCountdownVoiceEnabled = enabled
+        selectionPreferences.edit()
+            .putBoolean(KEY_REST_COUNTDOWN_VOICE_ENABLED, enabled)
+            .apply()
     }
 
     fun updateBackgroundMusicEnabled(enabled: Boolean) {
@@ -736,16 +776,36 @@ class LiuyiTrainerViewModel(
     private fun loadAvailableVoices() {
         var engine: TextToSpeech? = null
         engine = TextToSpeech(getApplication()) { status ->
+            val currentSavedId = selectedVoiceId
+            val currentSavedLabel = selectionPreferences
+                .getString(KEY_SELECTED_VOICE_LABEL, null)
+                ?.takeIf(String::isNotBlank)
+
             if (status == TextToSpeech.SUCCESS) {
                 val discoveredVoices = buildVoiceOptions(engine?.voices.orEmpty())
-
-                availableVoices = listOf(defaultVoiceOption()) + discoveredVoices
-                if (availableVoices.none { it.id == selectedVoiceId }) {
-                    selectedVoiceId = defaultVoiceOption().id
+                val mergedVoices = buildList {
+                    add(defaultVoiceOption())
+                    addAll(discoveredVoices)
+                    if (currentSavedId.isNotBlank() &&
+                        discoveredVoices.none { it.id == currentSavedId }
+                    ) {
+                        add(
+                            DeviceVoiceOption(
+                                id = currentSavedId,
+                                label = currentSavedLabel ?: currentSavedId,
+                                isRecommended = true,
+                            ),
+                        )
+                    }
                 }
+                availableVoices = mergedVoices
+                // Never reset selectedVoiceId here: third-party TTS engines may report
+                // voices asynchronously or briefly miss them during cold start.
             } else {
-                availableVoices = listOf(defaultVoiceOption())
-                selectedVoiceId = defaultVoiceOption().id
+                availableVoices = buildInitialVoiceList(
+                    savedVoiceId = currentSavedId,
+                    savedVoiceLabel = currentSavedLabel,
+                )
             }
 
             engine?.shutdown()
@@ -805,6 +865,27 @@ private const val KEY_CUSTOM_TRAINING_PLAN = "custom_training_plan_json"
 private const val KEY_CUSTOM_ECCENTRIC_SECONDS = "custom_eccentric_seconds"
 private const val KEY_CUSTOM_BOTTOM_PAUSE_SECONDS = "custom_bottom_pause_seconds"
 private const val KEY_CUSTOM_CONCENTRIC_SECONDS = "custom_concentric_seconds"
+private const val KEY_SPEECH_ENABLED = "speech_enabled"
+private const val KEY_VOICE_GUIDE_MODE = "voice_guide_mode"
+private const val KEY_SELECTED_VOICE_ID = "selected_voice_id"
+private const val KEY_SELECTED_VOICE_LABEL = "selected_voice_label"
+private const val KEY_REST_COUNTDOWN_VOICE_ENABLED = "rest_countdown_voice_enabled"
+
+private fun buildInitialVoiceList(
+    savedVoiceId: String,
+    savedVoiceLabel: String?,
+): List<DeviceVoiceOption> = buildList {
+    add(defaultVoiceOption())
+    if (savedVoiceId.isNotBlank()) {
+        add(
+            DeviceVoiceOption(
+                id = savedVoiceId,
+                label = savedVoiceLabel ?: savedVoiceId,
+                isRecommended = true,
+            ),
+        )
+    }
+}
 
 private fun defaultVoiceOption(): DeviceVoiceOption = DeviceVoiceOption(
     id = "",
